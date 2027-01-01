@@ -29,7 +29,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: DECEPTIVONN/Life-Organizerr
-          ref: ${{ github.event.client_payload.source_ref || inputs.source_ref || 'main' }}
+          ref: ${{ github.event.client_payload.source_ref || github.event.inputs.source_ref || 'main' }}
           token: ${{ secrets.SOURCE_REPO_TOKEN }}
           persist-credentials: false
 
@@ -103,7 +103,6 @@ jobs:
               process.exit(1);
             }
 
-            // Read the last published versionCode so the version never goes backwards.
             let publishedCode = 0;
             try {
               const url = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/android-latest/version.json?t=${Date.now()}`;
@@ -198,23 +197,26 @@ jobs:
           VERSION_CODE: ${{ steps.version.outputs.code }}
           VERSION_NAME: ${{ steps.version.outputs.name }}
           APK_URL: https://github.com/${{ github.repository }}/releases/download/android-latest/planner-latest.apk
+          SOURCE_REF: ${{ github.event.client_payload.source_ref || github.event.inputs.source_ref || 'main' }}
         run: |
           mkdir -p release-artifacts
           cp android/app/build/outputs/apk/release/app-release.apk release-artifacts/planner-latest.apk
+          export SOURCE_COMMIT=$(git rev-parse HEAD)
           node <<'NODE'
           const fs = require('fs');
           const crypto = require('crypto');
           const apk = fs.readFileSync('release-artifacts/planner-latest.apk');
           const sha256 = crypto.createHash('sha256').update(apk).digest('hex');
+          const sourceRef = process.env.SOURCE_REF || 'main';
           const meta = {
             versionCode: Number(process.env.VERSION_CODE),
             versionName: process.env.VERSION_NAME,
             apkUrl: process.env.APK_URL,
             sha256,
-            commit: process.env.GITHUB_SHA,
-            branch: process.env.GITHUB_REF_NAME,
+            commit: process.env.SOURCE_COMMIT || process.env.GITHUB_SHA,
+            branch: sourceRef,
             builtAt: new Date().toISOString(),
-            notes: `Build automático do Life Organizer (${process.env.GITHUB_REF_NAME}).`
+            notes: `Build automático do Life Organizer (${sourceRef}).`
           };
           fs.writeFileSync('release-artifacts/version.json', JSON.stringify(meta, null, 2));
           const marker = `<!-- PLANNER_UPDATE_JSON\n${JSON.stringify(meta)}\n-->`;
@@ -222,6 +224,7 @@ jobs:
             `## Life Organizer Android APK — build ${meta.versionCode}`,
             '',
             `- Versão: \`${meta.versionName}\``,
+            `- Origem: \`${meta.branch}\` (\`${meta.commit}\`)`,
             `- SHA-256 do APK: \`${meta.sha256}\``,
             `- Gerado em: ${meta.builtAt}`,
             '',
