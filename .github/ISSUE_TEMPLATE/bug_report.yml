@@ -1,0 +1,37 @@
+name: Reportar problema no APK
+about: Envie um problema encontrado na versão Android
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por reportar! Não inclua dados pessoais nem backups completos.
+  - type: input
+    id: app-version
+    attributes:
+      label: Versão do app
+      placeholder: "Ex: 1.1.0.1001 (build 100001)"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Aparelho e versão do Android
+      placeholder: "Ex: Samsung Galaxy A54, Android 14"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: O que aconteceu?
+      description: Descreva o passo a passo para reproduzir o problema.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: O que você esperava que acontecesse?
+  - type: input
+    id: build
+    attributes:
+      label: Link ou número da execução do GitHub Actions (se souber)
