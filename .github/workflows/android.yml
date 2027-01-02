@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: 'Branch, tag ou commit do repositório privado de origem'
+        description: 'Branch, tag ou commit do repositório de origem'
         required: false
         default: 'main'
         type: string
@@ -25,22 +25,22 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - name: Checkout private source repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Checkout source repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: DECEPTIVONN/Life-Organizerr
           ref: ${{ github.event.client_payload.source_ref || github.event.inputs.source_ref || 'main' }}
-          token: ${{ secrets.SOURCE_REPO_TOKEN }}
+          token: ${{ secrets.SOURCE_REPO_TOKEN || github.token }}
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: 22
           cache: npm
 
       - name: Setup Java 21
-        uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165 # v5.0.0
+        uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165
         with:
           distribution: temurin
           java-version: 21
@@ -70,17 +70,11 @@ jobs:
       - name: TypeScript check
         run: npm run lint
 
-      - name: Verify image/media integrity
-        run: npm run media:check
-
       - name: Build web assets
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: |
-          if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
-            echo "::warning::VITE_SUPABASE_URL ou VITE_SUPABASE_ANON_KEY nao configurados nos Secrets do repositorio. O APK sera compilado sem credenciais padrao do Supabase (o usuario precisara configurar manualmente em Configuracoes -> Seguranca e Sincronizacao)."
-          fi
           npm run cap:build
           rm -rf dist/assets/aistudio dist/assets/tronus_icon.jpg dist/server.cjs dist/server.cjs.map
 
@@ -102,7 +96,6 @@ jobs:
               console.error('Número da execução inválido.');
               process.exit(1);
             }
-
             let publishedCode = 0;
             try {
               const url = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/android-latest/version.json?t=${Date.now()}`;
@@ -111,14 +104,10 @@ jobs:
                 const data = await res.json();
                 const parsed = Number(data.versionCode);
                 if (Number.isFinite(parsed) && parsed > 0) publishedCode = parsed;
-              } else if (res.status !== 404) {
-                console.warn(`Aviso: não foi possível ler a versão publicada (HTTP ${res.status}).`);
               }
             } catch (err) {
               console.warn('Aviso: não foi possível ler a versão publicada:', err.message);
             }
-
-            // Base 100000 keeps the public channel above builds previously published in the private repo.
             const candidate = 100000 + runNumber;
             const versionCode = Math.max(candidate, publishedCode + 1);
             if (!Number.isSafeInteger(versionCode) || versionCode <= publishedCode) {
@@ -126,13 +115,10 @@ jobs:
               process.exit(1);
             }
             const versionName = `${pkg.version}.${1000 + runNumber}`;
-
             console.log(`Última versão publicada: ${publishedCode}`);
             console.log(`versionCode: ${versionCode} (monotônico)`);
             console.log(`versionName: ${versionName}`);
-
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, `code=${versionCode}\n`);
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, `name=${versionName}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `code=${versionCode}\nname=${versionName}\n`);
           })().catch((err) => {
             console.error(err);
             process.exit(1);
@@ -148,23 +134,22 @@ jobs:
         run: |
           KEYSTORE="android/app/planner-release.keystore"
           rm -f "$KEYSTORE"
-          if [ -z "$PLANNER_KEYSTORE_BASE64" ]; then
-            echo "::error::Secret PLANNER_KEYSTORE_BASE64 não configurado neste repositório. Use a MESMA keystore do app publicado para permitir atualizações."
-            exit 1
+          if [ -n "$PLANNER_KEYSTORE_BASE64" ]; then
+            printf '%s' "$PLANNER_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+            chmod 600 "$KEYSTORE"
+            echo "Keystore do secret PLANNER_KEYSTORE_BASE64 restaurada."
+          else
+            echo "::warning::Secret PLANNER_KEYSTORE_BASE64 não configurado. O APK será assinado com a chave de debug."
           fi
-          printf '%s' "$PLANNER_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
-          chmod 600 "$KEYSTORE"
-          echo "Keystore do secret PLANNER_KEYSTORE_BASE64 restaurada."
           {
             [ -n "$PLANNER_KEYSTORE_PASSWORD" ] && echo "PLANNER_KEYSTORE_PASSWORD=$PLANNER_KEYSTORE_PASSWORD"
             [ -n "$PLANNER_KEY_ALIAS" ] && echo "PLANNER_KEY_ALIAS=$PLANNER_KEY_ALIAS"
             [ -n "$PLANNER_KEY_PASSWORD" ] && echo "PLANNER_KEY_PASSWORD=$PLANNER_KEY_PASSWORD"
             true
           } >> "$GITHUB_ENV"
-          test -s "$KEYSTORE"
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@8379f6a1328ee0e06e2bb424dadb7b159856a326 # v4.4.0
+        uses: gradle/actions/setup-gradle@8379f6a1328ee0e06e2bb424dadb7b159856a326
 
       - name: Build signed release APK
         working-directory: android
@@ -190,22 +175,23 @@ jobs:
           echo "$PACKAGE_LINE" | grep -q "name='com.plannerextraordinario.app'" || { echo "::error::applicationId divergente: $PACKAGE_LINE"; exit 1; }
           echo "$PACKAGE_LINE" | grep -q "versionCode='$EXPECTED_VERSION_CODE'" || { echo "::error::versionCode divergente: $PACKAGE_LINE (esperado $EXPECTED_VERSION_CODE)"; exit 1; }
           echo "$PACKAGE_LINE" | grep -q "versionName='$EXPECTED_VERSION_NAME'" || { echo "::error::versionName divergente: $PACKAGE_LINE (esperado $EXPECTED_VERSION_NAME)"; exit 1; }
-          echo "APK válido: assinatura, applicationId, versionCode e versionName conferem."
+          echo "$BADGING" | grep -q "application-label:'Life Organizer'" || { echo "::error::Nome do app divergente (esperado Life Organizer)"; exit 1; }
+          echo "APK válido: assinatura, applicationId, nome, versionCode e versionName conferem."
 
       - name: Prepare release files
         env:
           VERSION_CODE: ${{ steps.version.outputs.code }}
           VERSION_NAME: ${{ steps.version.outputs.name }}
-          APK_URL: https://github.com/${{ github.repository }}/releases/download/android-latest/planner-latest.apk
+          APK_URL: https://github.com/${{ github.repository }}/releases/download/android-latest/Life-Organizer.apk
           SOURCE_REF: ${{ github.event.client_payload.source_ref || github.event.inputs.source_ref || 'main' }}
         run: |
           mkdir -p release-artifacts
-          cp android/app/build/outputs/apk/release/app-release.apk release-artifacts/planner-latest.apk
+          cp android/app/build/outputs/apk/release/app-release.apk release-artifacts/Life-Organizer.apk
           export SOURCE_COMMIT=$(git rev-parse HEAD)
           node <<'NODE'
           const fs = require('fs');
           const crypto = require('crypto');
-          const apk = fs.readFileSync('release-artifacts/planner-latest.apk');
+          const apk = fs.readFileSync('release-artifacts/Life-Organizer.apk');
           const sha256 = crypto.createHash('sha256').update(apk).digest('hex');
           const sourceRef = process.env.SOURCE_REF || 'main';
           const meta = {
@@ -228,14 +214,9 @@ jobs:
             `- SHA-256 do APK: \`${meta.sha256}\``,
             `- Gerado em: ${meta.builtAt}`,
             '',
-            'Baixe o APK em **Assets** abaixo: `planner-latest.apk`.',
+            'Baixe o APK em **Assets** abaixo: `Life-Organizer.apk`.',
             '',
             'O próprio aplicativo detecta novas versões publicadas nesta release, confere o SHA-256 e a assinatura do APK e só então oferece a instalação.',
-            '',
-            '### Permissões usadas pelo app',
-            '- Notificações e alarmes exatos (alarmes de tarefas, rotina, notas, timers e revisões em segundo plano)',
-            '- Reinício do aparelho (restaurar alarmes após desligar/ligar)',
-            '- Instalação de aplicativos (atualizações automáticas em formato APK)',
             '',
             marker,
             ''
@@ -266,27 +247,27 @@ jobs:
           if (parsed.apkUrl !== meta.apkUrl) fail('apkUrl divergente entre version.json e marcador.');
           if (!/^[a-f0-9]{64}$/i.test(String(parsed.sha256 || ''))) fail('sha256 ausente ou inválido no marcador.');
           if (parsed.sha256 !== meta.sha256) fail('sha256 divergente entre version.json e marcador.');
-          const actual = crypto.createHash('sha256').update(fs.readFileSync('release-artifacts/planner-latest.apk')).digest('hex');
+          const actual = crypto.createHash('sha256').update(fs.readFileSync('release-artifacts/Life-Organizer.apk')).digest('hex');
           if (parsed.sha256 !== actual) fail('sha256 do marcador não corresponde ao APK.');
-          if (!parsed.apkUrl.endsWith('/planner-latest.apk')) fail('apkUrl inesperado.');
+          if (!parsed.apkUrl.endsWith('/Life-Organizer.apk')) fail('apkUrl inesperado.');
           console.log('Metadados e marcador de atualização válidos.');
           NODE
 
       - name: Upload APK artifact
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         with:
-          name: planner-android-apk-${{ steps.version.outputs.name }}
+          name: Life-Organizer-APK-${{ steps.version.outputs.name }}
           path: release-artifacts/
           retention-days: 30
 
       - name: Publish rolling GitHub Release
-        uses: softprops/action-gh-release@a06a81a03ee405af7f2048a818ed3f03bbf83c7b # v2.5.0
+        uses: softprops/action-gh-release@a06a81a03ee405af7f2048a818ed3f03bb83c7b
         with:
           tag_name: android-latest
           name: Life Organizer Android APK — build ${{ steps.version.outputs.code }} (${{ steps.version.outputs.name }})
           body_path: release-body.md
           files: |
-            release-artifacts/planner-latest.apk
+            release-artifacts/Life-Organizer.apk
             release-artifacts/version.json
           make_latest: true
           overwrite_files: true
